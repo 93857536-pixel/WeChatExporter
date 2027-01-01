@@ -11,7 +11,7 @@ All notable changes to this project are documented in this file.
   - 变更: `vendor/windows/wx.exe` 替换为 wx-cli-again v0.8.1 官方 release 资产 `wx-windows-x86_64.exe`（16,894,464 字节，sha256 `0d787163…9562c4`）；移除 v2.21.8 加入的 4.2.x 版本拦截（`WeChatVersionGate`）
   - CLI 契约适配: wx-cli-again 的 `sessions --json` 行把会话名放在 `chat` 字段（旧版是 display/name/title）→ `ParseSessions` 增加 `chat` 候选；`init` 输出从「成功提取 N 个数据库密钥」变为「成功保存 N 个数据库密钥（本次新匹配 N）」，0 密钥时改为非 0 退出并提示「没有任何候选 key 能解密…」→ 零密钥判定正则兼容两种文案
   - 验证: 行为台（伪 wx.exe 按 v0.8.1 真实输出格式，6 场景 / 27 断言）全 PASS——含 `chat`→DisplayName、失效缓存自愈、零密钥非 0 退出抛明确异常、旧式「成功保存 0 个」假成功拦截、越权后重试可用；Windows/macOS/Linux 三端编译 0 错；CI 增加 `wx.exe --version` 冒烟
-  - 实机验证: 见 v2.21.9 发布说明（Windows 微信 4.2.x 实测记录）
+  - 实机验证: 未在 4.2.x 真机上复测（ECS 微信 4.2.1.11 已就绪，但登录扫码未完成）；4.2.1.11 取钥 20/20 的依据是上游 wx-cli-again 的实测（#14）与本地行为台适配验证。装后如有异常请反馈日志
 
 ---
 
