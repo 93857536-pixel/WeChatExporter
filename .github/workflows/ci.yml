@@ -51,6 +51,7 @@ jobs:
           ./windows/scripts/bundle_wx_cli.ps1 -DestDir $out
           if (-not (Test-Path (Join-Path $out "wx.exe"))) { throw "wx.exe missing" }
           Write-Host "wx.exe OK:" (Get-Item (Join-Path $out "wx.exe")).Length
+          & (Join-Path $out "wx.exe") --version
 
   build-linux:
     name: Linux (Tauri + Rust)
