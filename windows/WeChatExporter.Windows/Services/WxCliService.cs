@@ -110,6 +110,15 @@ public sealed class WxCliService
         Action<LoadProgressUpdate>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        // #49: 微信 4.2.x 在 Windows 上暂不支持自动解密（#46）。先探测进程版本，命中则立即给出
+        // 明确结论，不再进入 init/sessions 链路卡在 30% 干等 300 秒超时。
+        var unsupportedWeChat = WeChatVersionGate.DetectUnsupported(log);
+        if (unsupportedWeChat is not null)
+        {
+            log(unsupportedWeChat);
+            throw new InvalidOperationException(unsupportedWeChat);
+        }
+
         var tracker = new LoadProgressTracker();
         tracker.Reset();
         progress?.Invoke(tracker.Estimated("正在检查 wx-cli 环境…"));
@@ -742,6 +751,14 @@ public sealed class WxCliService
         Action<LoadProgressUpdate>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        // #49: 启动自动加载 / 刷新也走这里——同样先拦 4.2.x，避免「无法解密 → 重扫 → 300s 超时」空转。
+        var unsupportedWeChat = WeChatVersionGate.DetectUnsupported(log);
+        if (unsupportedWeChat is not null)
+        {
+            log(unsupportedWeChat);
+            throw new InvalidOperationException(unsupportedWeChat);
+        }
+
         var tracker = new LoadProgressTracker();
         tracker.Reset();
         progress?.Invoke(tracker.Estimated("正在连接 wx-cli…"));

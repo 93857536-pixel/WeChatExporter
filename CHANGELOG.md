@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.21.8] - 2027-01-01
+
+### Fixed（issue #49: Windows 微信 4.2.x 点「准备数据」卡在 30% 干等 300 秒）
+
+- **修复: 启动/准备数据前先探测微信版本，4.2.x 立即给出明确结论而不是超时**
+  - #49: Windows 10 + 微信 4.2.1.11 + v2.21.7，点「准备数据」后进度卡在 30%，日志先报「错误：无法解密 session.db」再报「wx-cli 执行超时（>300 秒）」并弹超时错误框
+  - Root cause: 微信 4.2.x 起解密所需材料不再可从进程内存读取（#46，4.2.1.9 实机模式 C/D 均 0 命中），Windows 端现有两条密钥提取路径（wx-cli init + 应用层内存扫描）都拿不到可用密钥；30% 是 `LoadProgressTracker` 在「数据准备完成」前的封顶值（#42 同款签名），实际是在等 `sessions` 的 300 秒超时
+  - Fix: 新增 `WeChatVersionGate`（`Services/WeChatVersionGate.cs`）——从运行中的微信进程（Weixin/WeChat，多开取工作集最大）读文件版本，`>= 4.2` 判定暂不支持；`PrepareDataAsync` 与 `LoadSessionsAsync`（启动自动加载 / 刷新共用）入口先拦截，直接给出可操作提示「当前 Windows 版暂不支持微信 4.2.x 的本地数据库解密（#46），建议降级到 4.1.x 或改用 macOS 版」，不再空等 300 秒；探测失败（微信未运行 / 读不到版本资源）fail-open 按原流程继续，不影响 4.1.x 及更早版本
+  - 验证: 行为台（net8.0 console 链接真实 `WeChatVersionGate.cs`）断言版本矩阵 4.2.0.13/4.2.0.53/4.2.1.11/5.0 → 拦截、3.9.12.51/4.0.x/4.1.7/4.1.11.55/4.1.15.13 → 放行、null/乱码 → fail-open；消息不含「密钥」「数据目录」「db_dir」等触发词；Windows/macOS/Linux 三端编译 0 错
+
+---
+
 ## [2.21.7] - 2026-11-20
 
 ### Fixed（issue #47: Windows「unexpected argument '--data-dir'」）
