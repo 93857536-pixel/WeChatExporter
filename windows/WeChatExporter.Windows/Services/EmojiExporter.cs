@@ -253,7 +253,7 @@ internal static class EmojiExporter
         }
         else
         {
-            var files = filesEl.EnumerateArray().Select(e => e.GetString() ?? "").Where(s => s.Length > 0).ToList();
+            var files = filesEl.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString() ?? "").Where(s => s.Length > 0).ToList();
             if (!files.Contains(path)) files.Add(path);
             obj["media_files"] = JsonSerializer.SerializeToElement(files);
         }

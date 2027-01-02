@@ -37,16 +37,18 @@ public static class ChatStatsReport
         List<JsonElement> rows;
         try
         {
+            // ⚠️ JsonElement 依附于 JsonDocument 生命周期：using 块一结束 doc 就被 Dispose，
+            // 留下的 JsonElement 再访问会抛 ObjectDisposedException。必须先 Clone()（脱离 doc 的独立副本）。
             using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
             rows = doc.RootElement.ValueKind switch
             {
-                JsonValueKind.Array => doc.RootElement.EnumerateArray().ToList(),
+                JsonValueKind.Array => doc.RootElement.EnumerateArray().Select(e => e.Clone()).ToList(),
                 JsonValueKind.Object when doc.RootElement.TryGetProperty("items", out var items)
-                    => items.EnumerateArray().ToList(),
+                    => items.EnumerateArray().Select(e => e.Clone()).ToList(),
                 JsonValueKind.Object when doc.RootElement.TryGetProperty("messages", out var messages)
-                    => messages.EnumerateArray().ToList(),
+                    => messages.EnumerateArray().Select(e => e.Clone()).ToList(),
                 JsonValueKind.Object when doc.RootElement.TryGetProperty("results", out var results)
-                    => results.EnumerateArray().ToList(),
+                    => results.EnumerateArray().Select(e => e.Clone()).ToList(),
                 _ => []
             };
         }
@@ -270,6 +272,7 @@ public static class ChatStatsReport
             {
                 foreach (var item in mf.EnumerateArray())
                 {
+                    if (item.ValueKind != JsonValueKind.String) continue;
                     var s = item.GetString();
                     if (!string.IsNullOrEmpty(s)) media.Add(s);
                 }

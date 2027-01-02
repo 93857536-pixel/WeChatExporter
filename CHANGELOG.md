@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.21.11] - 2027-01-02
+
+### Fixed（issue #49 跟进 / #34: Windows 导出报「requires an element of type 'Number', but the target element has type 'String'」）
+
+- **修复: Windows 单文件 HTML 导出解析 `type` 字段时抛 Number/String 类型错误（#49 导出页报错、#34 同症状老问题）**
+  - 根因: wx-cli-again（v2.21.9 起 Windows 内置 wx.exe）的 `export --format json` 里每条消息的 `type` 是**本地化字符串**（"文本"/"图片"/"链接/文件"…），而不是数字 `msg_type`。`SingleFileExporter.GetInt` 原先写的是 `el.TryGetProperty(key, out var v) && v.TryGetInt32(out var n)` —— 误以为 `JsonElement.TryGetInt32` 对非 Number 会返回 false，**实际会抛 InvalidOperationException**（System.Text.Json 的行为：ValueKind 不是 Number 就抛「requires an element of type 'Number', but the target element has type 'String'」）。于是导出完 txt/json 后进入生成单文件 HTML 时，第一条消息就抛错弹窗
+  - Fix: `GetInt` 先判 `ValueKind == Number` 再 `TryGetInt32`（字符串数字兼容 `int.TryParse`）；同时兼容 wx-cli-again 的 `type_code`/`type_id` 数字字段
+- **同类加固（同一根因模式，导出 JSON 解析）**
+  - `SingleFileExporter.ParseRow`：`row`/`message`/`media_files` 先判 ValueKind（非对象调 TryGetProperty 会抛「requires an element of type 'Object'」；media_files 里非字符串元素调 GetString 会抛）
+  - `WxCliService.GetString/GetLong`、`CountMessagesInJsonFile`（`message_count`/`returned` 的 `TryGetInt32` 加 ValueKind 守卫）
+  - `ChatStatsReport.GetMedia`、`EmojiExporter`/`ImageExporter` 追加 media_files 时过滤非字符串元素
+- **修复: 聊天统计报告必抛 `ObjectDisposedException: JsonDocument`**（同轮行为台发现）
+  - 根因: `ChatStatsReport.WriteReport` 在 `using var doc` 块内把 `JsonElement` 列表存到 `rows`，离开 using 后 doc 已 Dispose，后续访问 `row.ValueKind` 抛异常。改为取行时 `Clone()`（脱离 doc 生命周期）
+  - 同一模式同时在 `IncrementalExport.FilterArtifacts` 修复（`rows` 越出 using 使用）
+- **修复: 全文搜索索引构建必抛 `ParameterName must be set.`**（同轮行为台发现）
+  - 根因: `SearchIndexService.Build` 的 `insert.CreateParameter()` 未设置 `ParameterName`（Microsoft.Data.Sqlite 不会自动命名），而 SQL 用 `$c/$t/$s/$x` 命名参数 → 任何开启「生成全文搜索索引」（默认开）的导出都会在最后一步抛错
+  - Fix: 四个参数显式设置 `ParameterName = "$c"/"$t"/"$s"/"$x"`
+- 验证: 行为台（net8.0 console 链接真实 SingleFileExporter/ChatStatsReport/EBookExporter/ExportIndexBuilder/SearchIndexService/AnnualReportService/CalendarExtractService/IncrementalExport/Watermark + Microsoft.Data.Sqlite 8.0.11）：wx-cli-again 真实形状的 chat.json（`"type":"文本"` 等）修复前 3/4 用例复现完全一致的报错，修复后 4/4 用例 + 全后处理管线（HTML/统计/EPUB/文档版/索引页/搜索索引/年报/日历/水印/增量）ALL PASS；Windows 主工程编译 0 错 0 警
+
+---
+
 ## [2.21.10] - 2027-01-02
 
 ### Fixed（issue #49 跟进: v2.21.9 后 Windows 准备数据/读取会话卡到 300 秒超时）

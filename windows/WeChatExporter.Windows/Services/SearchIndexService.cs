@@ -81,10 +81,12 @@ public static class SearchIndexService
             insert.CommandText = fts5OK
                 ? "INSERT INTO wce_fts VALUES($c,$t,$s,$x)"
                 : "INSERT INTO wce_rows VALUES($c,$t,$s,$x)";
-            var pC = insert.CreateParameter(); insert.Parameters.Add(pC);
-            var pT = insert.CreateParameter(); insert.Parameters.Add(pT);
-            var pS = insert.CreateParameter(); insert.Parameters.Add(pS);
-            var pX = insert.CreateParameter(); insert.Parameters.Add(pX);
+            // ⚠️ Microsoft.Data.Sqlite 的 CreateParameter() 不自动命名，ParameterName 为空时
+            // ExecuteNonQuery 会抛 "ParameterName must be set." → 必须显式与 SQL 里的 $c/$t/$s/$x 对齐
+            var pC = insert.CreateParameter(); pC.ParameterName = "$c"; insert.Parameters.Add(pC);
+            var pT = insert.CreateParameter(); pT.ParameterName = "$t"; insert.Parameters.Add(pT);
+            var pS = insert.CreateParameter(); pS.ParameterName = "$s"; insert.Parameters.Add(pS);
+            var pX = insert.CreateParameter(); pX.ParameterName = "$x"; insert.Parameters.Add(pX);
 
             foreach (var f in files)
             {

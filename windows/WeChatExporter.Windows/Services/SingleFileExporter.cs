@@ -337,7 +337,10 @@ internal static class SingleFileExporter
 
     private static MessageRow ParseRow(JsonElement row)
     {
-        var source = row.TryGetProperty("message", out var msg) ? msg : row;
+        // #49：row 可能不是对象（畸形 JSON）→ TryGetProperty 对非对象会抛 InvalidOperationException
+        var source = row.ValueKind == JsonValueKind.Object
+            && row.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object
+            ? msg : row;
 
         var time = GetString(row, "time", "timestamp_str")
             ?? GetString(source, "time", "timestamp_str")
@@ -347,9 +350,9 @@ internal static class SingleFileExporter
             ?? GetString(source, "sender_display_name", "sender")
             ?? "未知";
 
-        var msgType = GetInt(source, "msg_type", "type") ?? GetInt(row, "msg_type", "type");
+        var msgType = GetInt(source, "msg_type", "type_code", "type_id", "type") ?? GetInt(row, "msg_type", "type_code", "type_id", "type");
         var typeName = GetString(row, "type_name", "type")
-            ?? GetString(source, "type_name")
+            ?? GetString(source, "type_name", "type")
             ?? TypeLabel(msgType);
 
         var content = GetString(row, "snippet", "content", "text", "message", "summary")
@@ -357,10 +360,10 @@ internal static class SingleFileExporter
             ?? "";
 
         var media = new List<string>();
-        if (row.TryGetProperty("media_files", out var mf) && mf.ValueKind == JsonValueKind.Array)
-            media.AddRange(mf.EnumerateArray().Select(e => e.GetString() ?? "").Where(s => s.Length > 0));
-        else if (source.TryGetProperty("media_files", out mf) && mf.ValueKind == JsonValueKind.Array)
-            media.AddRange(mf.EnumerateArray().Select(e => e.GetString() ?? "").Where(s => s.Length > 0));
+        if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("media_files", out var mf) && mf.ValueKind == JsonValueKind.Array)
+            media.AddRange(mf.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString() ?? "").Where(s => s.Length > 0));
+        else if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("media_files", out mf) && mf.ValueKind == JsonValueKind.Array)
+            media.AddRange(mf.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString() ?? "").Where(s => s.Length > 0));
 
         return new MessageRow(time, sender, typeName, content, media);
     }
@@ -395,9 +398,16 @@ internal static class SingleFileExporter
 
     private static int? GetInt(JsonElement el, params string[] keys)
     {
+        if (el.ValueKind != JsonValueKind.Object) return null;
         foreach (var key in keys)
         {
-            if (el.TryGetProperty(key, out var v) && v.TryGetInt32(out var n)) return n;
+            if (!el.TryGetProperty(key, out var v)) continue;
+            // ⚠️ JsonElement.TryGetInt32 在 ValueKind 非 Number 时**抛 InvalidOperationException**
+            // （"requires an element of type 'Number', but the target element has type 'String'"），
+            // 不是返回 false。wx-cli-again 的 export JSON 里 "type" 是本地化字符串（"文本"/"图片"），
+            // 不先判 ValueKind 会让整个导出在第一条消息就抛错（#49/#34）。数字字符串也兼容解析。
+            if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n)) return n;
+            if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out var parsed)) return parsed;
         }
         return null;
     }

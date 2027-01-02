@@ -1307,6 +1307,7 @@ public sealed class WxCliService
 
     private static string? GetString(JsonElement el, params string[] names)
     {
+        if (el.ValueKind != JsonValueKind.Object) return null;
         foreach (var name in names)
         {
             if (el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String)
@@ -1317,9 +1318,11 @@ public sealed class WxCliService
 
     private static long? GetLong(JsonElement el, params string[] names)
     {
+        if (el.ValueKind != JsonValueKind.Object) return null;
         foreach (var name in names)
         {
             if (!el.TryGetProperty(name, out var prop)) continue;
+            // ⚠️ JsonElement.TryGetInt64 在非 Number 的 ValueKind 上会抛 InvalidOperationException（不是 false）
             if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out var n))
                 return n;
             if (prop.ValueKind == JsonValueKind.String && long.TryParse(prop.GetString(), out var parsed))
@@ -1382,7 +1385,9 @@ public sealed class WxCliService
                 return root.GetArrayLength();
 
             if (root.TryGetProperty("conversation", out var conversation)
+                && conversation.ValueKind == JsonValueKind.Object
                 && conversation.TryGetProperty("message_count", out var mc)
+                && mc.ValueKind == JsonValueKind.Number
                 && mc.TryGetInt32(out var messageCount))
                 return messageCount;
 
@@ -1393,7 +1398,9 @@ public sealed class WxCliService
             }
 
             if (root.TryGetProperty("paging", out var paging)
+                && paging.ValueKind == JsonValueKind.Object
                 && paging.TryGetProperty("returned", out var returned)
+                && returned.ValueKind == JsonValueKind.Number
                 && returned.TryGetInt32(out var n))
                 return n;
         }

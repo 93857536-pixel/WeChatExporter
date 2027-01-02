@@ -111,10 +111,11 @@ public static class IncrementalExport
         string? outerKey = null;
         try
         {
+            // ⚠️ JsonElement 依附于 JsonDocument：using 结束即 Dispose，后续访问会抛 ObjectDisposedException → 必须 Clone()
             using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
-                rows = doc.RootElement.EnumerateArray().ToList();
+                rows = doc.RootElement.EnumerateArray().Select(e => e.Clone()).ToList();
             }
             else if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
@@ -123,7 +124,7 @@ public static class IncrementalExport
                     if (doc.RootElement.TryGetProperty(key, out var arr) && arr.ValueKind == JsonValueKind.Array)
                     {
                         outerKey = key;
-                        rows = arr.EnumerateArray().ToList();
+                        rows = arr.EnumerateArray().Select(e => e.Clone()).ToList();
                         break;
                     }
                 }
