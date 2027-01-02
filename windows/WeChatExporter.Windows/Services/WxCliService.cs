@@ -967,6 +967,33 @@ public sealed class WxCliService
         return Path.Combine(home, ".wx-cli", "config.json");
     }
 
+    /// <summary>
+    /// 等待进程退出：只等进程句柄（HasExited），**不**等待重定向输出管道 EOF。
+    /// #50：Process.WaitForExitAsync 在进程退出后还会等 stdout/stderr 管道 EOF；wx.exe 的
+    /// sessions/export 会拉起常驻 wx-daemon 子进程并继承管道写端，EOF 永远不来 → 挂到超时。
+    /// 返回 false 表示超时（进程树已被 kill）；用户取消时 kill 后抛 OperationCanceledException。
+    /// </summary>
+    public static async Task<bool> WaitForExitNoEofAsync(
+        Process process, int? timeoutSeconds, CancellationToken cancellationToken)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!process.HasExited)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            if (timeoutSeconds is int secs && sw.ElapsedMilliseconds >= secs * 1000L)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                return false;
+            }
+            await Task.Delay(50, CancellationToken.None);
+        }
+        return true;
+    }
+
     private async Task<string> RunAsync(
         IReadOnlyList<string> args,
         int? timeoutSeconds,
@@ -995,19 +1022,33 @@ public sealed class WxCliService
             psi.ArgumentList.Add(arg);
 
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        var gate = new object();
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
+        var sw = Stopwatch.StartNew();
+        long lastOutputMs = 0;
+        var finished = false;
 
         process.OutputDataReceived += (_, e) =>
         {
             if (e.Data is null) return;
-            stdout.AppendLine(e.Data);
+            lock (gate)
+            {
+                if (finished) return;
+                stdout.AppendLine(e.Data);
+            }
+            Volatile.Write(ref lastOutputMs, sw.ElapsedMilliseconds);
             log(e.Data);
         };
         process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is null) return;
-            stderr.AppendLine(e.Data);
+            lock (gate)
+            {
+                if (finished) return;
+                stderr.AppendLine(e.Data);
+            }
+            Volatile.Write(ref lastOutputMs, sw.ElapsedMilliseconds);
             if (!string.IsNullOrWhiteSpace(e.Data))
                 log(e.Data);
         };
@@ -1018,19 +1059,21 @@ public sealed class WxCliService
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (timeoutSeconds is int seconds)
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(seconds));
-
-        try
+        // #50：不能用 WaitForExitAsync —— 它在进程退出后还要等 stdout/stderr 管道 EOF。
+        // wx-cli-again（v0.8.1 起）的 sessions/export 等命令会自动拉起常驻 wx-daemon 子进程，
+        // daemon 会继承 wx.exe 的标准输出管道写端（即使它自己的 stdout 被重定向到日志文件），
+        // 于是 wx.exe 早已退出、输出也打印完了，管道 EOF 却永远不来 → WaitForExitAsync 挂到超时。
+        // 改为轮询 HasExited 只等进程句柄（不碰管道 EOF），退出后再等输出安静一小段即收工。
+        string SnapshotOutput()
         {
-            await process.WaitForExitAsync(timeoutCts.Token);
+            lock (gate) return stdout + "\n" + stderr;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+
+        var exited = await WaitForExitNoEofAsync(process, timeoutSeconds, cancellationToken);
+        if (!exited)
         {
-            try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
             // daemon 拉起失败时 wx.exe 可能不退出（挂起），超时 kill 后同样清理残留并重试一次
-            if (allowDaemonRecovery && IsDaemonStartupFailure(stdout + "\n" + stderr))
+            if (allowDaemonRecovery && IsDaemonStartupFailure(SnapshotOutput()))
             {
                 log("检测到 wx-daemon 启动异常（命令挂起），正在清理残留 daemon 并重试…");
                 await RecoverDaemonAsync(log, cancellationToken);
@@ -1042,7 +1085,21 @@ public sealed class WxCliService
                     : "wx-cli 执行已取消。");
         }
 
-        var combined = stdout + "\n" + stderr;
+        // 进程已退出：把管道里剩余的已缓冲输出读完再返回（连续 200ms 无新行即认为读完，最多再等 3 秒；
+        // daemon 占着管道写端，EOF 不会到来，不能等 EOF）。
+        var exitAtMs = sw.ElapsedMilliseconds;
+        while (sw.ElapsedMilliseconds - Math.Max(exitAtMs, Volatile.Read(ref lastOutputMs)) < 200
+               && sw.ElapsedMilliseconds - exitAtMs < 3000)
+        {
+            await Task.Delay(25, CancellationToken.None);
+        }
+
+        string combined;
+        lock (gate)
+        {
+            finished = true;
+            combined = stdout + "\n" + stderr;
+        }
         if (process.ExitCode != 0)
         {
             // wx.exe 内部拉起 wx-daemon 失败（启动超时/无法启动）：清理残留后重试一次

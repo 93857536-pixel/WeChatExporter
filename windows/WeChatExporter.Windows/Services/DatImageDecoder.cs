@@ -83,7 +83,10 @@ internal static class DatImageDecoder
         {
             using var process = Process.Start(psi);
             if (process is null) return false;
-            await process.WaitForExitAsync(cancellationToken);
+            // #50：decode-image 走 wx-daemon，daemon 继承 stdout 管道写端会让 WaitForExitAsync
+            // 等不到 EOF 而挂死 → 改为只等进程句柄（上限 120 秒）
+            if (!await WxCliService.WaitForExitNoEofAsync(process, 120, cancellationToken))
+                return false;
             if (File.Exists(outPath) && new FileInfo(outPath).Length > 0)
             {
                 log($"已解密图片：{Path.GetFileName(datPath)}");

@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.21.10] - 2027-01-02
+
+### Fixed（issue #49 跟进: v2.21.9 后 Windows 准备数据/读取会话卡到 300 秒超时）
+
+- **修复: 等待 wx.exe 不再等 stdout 管道 EOF，解决 wx-cli-again 拉起常驻 wx-daemon 后「输出已打印完却挂到超时」**
+  - #49 复访（Windows 10 + 微信 4.2.1.11 + v2.21.9）: 取钥已成功、日志里能看到完整的会话 JSON，但进度停在 30%，约 300 秒后弹「wx-cli 执行超时（>300 秒）」
+  - Root cause: wx-cli-again（v0.8.1 起）的 `sessions`/`export` 等命令会自动拉起常驻 `wx-daemon` 子进程；daemon 继承了 wx.exe 的 stdout/stderr 管道写端（即使它自己的输出被重定向到日志文件），所以 wx.exe 早已退出、JSON 也已打印完，但管道 EOF 永远不到来。`WxCliService.RunAsyncCore` 用的 `Process.WaitForExitAsync` 在进程退出后还会等输出管道 EOF（.NET 行为），于是每次都挂到 300 秒超时并被 kill 进程树（连 daemon 一起杀掉，下次又重演）
+  - Fix: 新增 `WxCliService.WaitForExitNoEofAsync` —— 轮询 `HasExited` 只等进程句柄（超时/用户取消才 kill 进程树）；进程退出后再等输出安静 200ms（上限 3 秒）收尾，用锁保护 stdout/stderr 缓冲的快照。`DatImageDecoder` 的 `decode-image`（同走 daemon）也换用同一等待方式
+  - 验证: 行为台（net8.0 console 链接真实 `WxCliService.cs` + 伪 wx.exe 在 `sessions` 打印完整 JSON 后留一个持写端 30 秒的后台进程）8/8 PASS —— 机制证明（旧 `WaitForExitAsync` 在子进程退出后仍挂 >3 秒复现根因；`WaitForExitNoEofAsync` 126ms 返回）、端到端 `LoadSessionsAsync` 404ms 内完成并解析出 1 个会话（旧代码会挂到 300 秒超时）；既有 6 场景 27 断言自愈行为台全 PASS；Windows/macOS/Linux 三端编译 0 错
+
+---
+
 ## [2.21.9] - 2027-01-01
 
 ### Fixed（issue #49 / #46: Windows 微信 4.2.x 取钥失败 → 内置 wx.exe 升级为 wx-cli-again v0.8.1）
